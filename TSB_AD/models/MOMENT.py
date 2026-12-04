@@ -86,7 +86,6 @@ class MOMENT(BaseDetector):
 
     def fit(self, data):
         tsTrain = data[:int((1-self.validation_size)*len(data))]
-        tsValid = data[int((1-self.validation_size)*len(data)):]
 
         train_loader = DataLoader(
             dataset=ReconstructDataset_Moment(tsTrain, window_size=self.win_size),
@@ -94,11 +93,6 @@ class MOMENT(BaseDetector):
             shuffle=True
         )
         
-        valid_loader = DataLoader(
-            dataset=ReconstructDataset_Moment(tsValid, window_size=self.win_size),
-            batch_size=self.batch_size,
-            shuffle=False
-        )
 
         mask_generator = Masking(mask_ratio=0.3) # Mask 30% of patches randomly 
 
@@ -126,7 +120,7 @@ class MOMENT(BaseDetector):
                 mask = torch.nn.functional.pad(mask, (0, batch_masks.size(1) - mask.size(1)), mode='constant', value=1)
 
                 # Forward
-                model_output = self.model(batch_x, input_mask=batch_masks, mask=mask).reconstruction
+                model_output = self.model(x_enc=batch_x, input_mask=batch_masks, mask=mask).reconstruction
                 model_output = torch.nn.functional.pad(model_output, (0, original.size(2)-model_output.size(2)), mode='replicate')
 
                 output = model_output.reshape(original.size(0), n_channels, self.win_size)
@@ -186,7 +180,7 @@ class MOMENT(BaseDetector):
                 # print('batch_x: ', batch_x.shape)             # [batch_size, n_channels, window_size]
                 # print('batch_masks: ', batch_masks.shape)     # [batch_size, window_size]
 
-                output = self.model(batch_x, input_mask=batch_masks) 
+                output = self.model(x_enc=batch_x, input_mask=batch_masks) 
                 score = torch.mean(self.anomaly_criterion(batch_x, output.reconstruction), dim=-1).detach().cpu().numpy()[:, -1]
                 self.score_list.append(score)
 
