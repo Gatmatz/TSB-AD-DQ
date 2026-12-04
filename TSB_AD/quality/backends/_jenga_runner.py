@@ -22,6 +22,7 @@ CLASSES = {
     "stuck": jc.StuckValues,
     "swap": jc.SwappedPoints,
     "permutation": jc.PermutedSegments,
+    "late_batches": jc.DelayedBatches,
 }
 
 col = cfg["value_col"]

@@ -18,7 +18,6 @@ import numpy as np
 from src.Builder.polluter_builder import PolluterBuilderComposite
 from src.Conditions.function_condition import FunctionCondition
 from src.Conditions.probability_condition import ProbabilityCondition
-from src.Polluters.TabularPolluters.KeyedStreamPolluters.delay_tuple_batch_temporal_polluter import DelayTupleBatch
 from src.Polluters.TabularPolluters.StreamPolluters.AttributePolluter.gaussian_noise_attribute_polluter import (
     GaussianNoise,
 )
@@ -58,11 +57,11 @@ class SeededGaussianNoise(GaussianNoise):
         return value
 
 
-def random_runs(n, count, length, gap, seed, end=0):
-    """The ids of `count` runs of `length` consecutive points at random places, at least `gap` points apart and `end`
-    points before the end of the series; fewer if the series is full."""
+def random_runs(n, count, length, gap, seed):
+    """The ids of `count` runs of `length` consecutive points at random places, at least `gap` points apart; fewer if
+    the series is full."""
     rng = random.Random(seed)
-    starts = list(range(n - length - end + 1))
+    starts = list(range(n - length + 1))
     rng.shuffle(starts)
     used = np.zeros(n, dtype=bool)
     ids = set()
@@ -75,7 +74,7 @@ def random_runs(n, count, length, gap, seed, end=0):
     return ids
 
 
-def build_polluters(kind, col, params, seed, tuple_type=None, n=0):
+def build_polluters(kind, col, params, seed, n=0):
     if kind == "gaussian_noise":
         return [SeededGaussianNoise(col, ID, params.get("mu", 0), params.get("sigma", 0.2), seed)]
     if kind == "replace_value":
@@ -103,13 +102,6 @@ def build_polluters(kind, col, params, seed, tuple_type=None, n=0):
     if kind == "missing_runs":
         rows = random_runs(n, params["count"], params["length"], 1, seed)  # 1 apart: two runs never merge
         return [ReplaceValue(col, ID, None).set_condition(FunctionCondition(lambda v: int(v[ID]) in rows))]
-    if kind == "delay":
-        # the late batches, apart and before the end by `delay` so each is overtaken by `delay` points; a held point
-        # is released before the first point at least `delay_ms` later, so +1 makes it come after the next `delay`
-        batches = round(n * params["fraction"] / params["batch_size"])
-        late = random_runs(n, batches, params["batch_size"], params["delay"], seed, end=params["delay"])
-        delayed = DelayTupleBatch(tuple_type, ID, (params["delay"] + 1) * STEP_MS)
-        return [delayed.set_condition(FunctionCondition(lambda v: int(v[ID]) in late))]
     raise ValueError(kind)
 
 
@@ -132,7 +124,7 @@ def main(cfg):
         ds = reader.get_stream(env, "source")
 
         n = sum(1 for _ in open(cfg["input"]))
-        polluters = build_polluters(cfg["kind"], value_col, params, cfg["seed"], reader.tuple_type, n)
+        polluters = build_polluters(cfg["kind"], value_col, params, cfg["seed"], n)
         if probability < 1.0 and cfg["kind"] != "spikes":  # spikes use `probability` themselves
             polluters[0].set_condition(SeededProbabilityCondition(probability, cfg["seed"] + 1))
         ds = PolluterBuilderComposite().set_polluters(polluters).build(ds)

@@ -38,16 +38,18 @@ setup(
         'networkx>=3.1',
         'transformers>=4.38.0',
         'torch>=1.8.0',
+        # HYDRA's nearest-neighbor index (imported as `hnswlib`); hnswlib itself ships no wheels.
+        # TODO(PR): move back to extras_require as 'hydra': ['chroma-hnswlib==0.7.6'], like the other
+        # optional model dependencies (see TSB_AD/models/README.md).
+        'chroma-hnswlib==0.7.6',
     ],
-    package_data={'TSB_AD.quality.experiments': ['lists/*.csv'], 'TSB_AD.quality.experiments.database': ['schema.sql', 'docker-compose.yml']},
+    package_data={'TSB_AD.quality.experiments': ['lists/*.csv', 'compound/*.json'], 'TSB_AD.quality.experiments.database': ['schema.sql', 'docker-compose.yml']},
     extras_require={
         # Pollution of time series (TSB_AD.quality). JENGA and Icewafl run in a private Python 3.10
         # environment with its own Java, built by `uv` on first use (see TSB_AD/quality/runtime.py).
         'quality': ['uv'],
         # Experiments that store their results in Postgres (TSB_AD.quality.experiments).
         'quality-experiments': ['uv', 'psycopg2-binary', 'minio>=7.2.20', 'pypots>=1.5'],
-        # HYDRA's nearest-neighbor index (imported as `hnswlib`); hnswlib itself ships no wheels.
-        'hydra': ['chroma-hnswlib==0.7.6'],
     },
     python_requires='>=3.8',  # Minimum version requirement of the package
     entry_points={},
