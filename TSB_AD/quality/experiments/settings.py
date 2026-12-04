@@ -71,10 +71,10 @@ CORRUPTION_SETTINGS: dict[CorruptionType, dict[str, list] | list[dict]] = {
 # its required parameters in `enums/imputations.py`.
 IMPUTATIONS = ["saits", "lerp"]
 
-EVA_LIST = Path(__file__).resolve().parent / "lists" / "TSB-AD-U-Eva-Small.csv"  # the series to run (header + file names)
-DETECTORS = ["Sub_PCA", "MatrixProfile"]  # names from TSB-AD's detector pools; each runs with its tuned hyperparameters
+EVA_LIST = Path(__file__).resolve().parent / "lists" / "TSB-AD-U-Eva_under100k.csv"  # the series to run (header + file names)
+DETECTORS = ["Sub_PCA", "MatrixProfile", "IForest", "LOF", "HYDRA"]  # names from TSB-AD's detector pools; each runs with its tuned hyperparameters
 
-SEEDS = [4286, 48608, 72078]  # seeds for the pollution and the detectors; each run is repeated with every seed
+SEEDS = [48608, 72078]  # seeds for the pollution and the detectors; each run is repeated with every seed
 
 def eva_dataset_list() -> list[str]:
     """Dataset names (file stems) in `EVA_LIST`, in file order."""

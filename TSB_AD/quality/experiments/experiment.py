@@ -98,6 +98,26 @@ def load_dataset(name: str) -> Series:
                   int(find_length_rank(values.reshape(-1, 1), rank=1)))
 
 
+class SeriesUnavailable(Exception):
+    """A `LazySeries` could not be read from MinIO."""
+
+
+class LazySeries:
+    """The series `name`, read from MinIO (`load_dataset`) on first use of anything but its name, so a dataset whose
+    runs are all stored is never downloaded."""
+
+    def __init__(self, name: str):
+        self.name, self._series = name, None
+
+    def __getattr__(self, attribute):  # only reached for the attributes of `Series` other than `name`
+        if self._series is None:
+            try:
+                self._series = load_dataset(self.name)
+            except Exception as e:  # e.g. not in MinIO
+                raise SeriesUnavailable(f"{type(e).__name__}: {e}") from e
+        return getattr(self._series, attribute)
+
+
 class PollutedSeries:
     """One series polluted with one setting, shared by its detectors and imputers. It is polluted (and imputed) on
     first use, so a setting whose runs are all stored is never polluted."""
@@ -161,10 +181,11 @@ def run_polluted(store, polluted: PollutedSeries, detector: str, imputation: str
 
 
 def _run(store, series: Series, detector: str, seed: int, row: dict, get_values) -> None:
-    row = {**row, "dataset": series.name, "detector": detector, "seed": seed, "window_length": series.window,
+    row = {**row, "dataset": series.name, "detector": detector, "seed": seed,
            "execution_profile": database.execution_profile()}
     if store.is_done(row):
         return
+    row["window_length"] = series.window  # after the check: it reads a LazySeries from MinIO
     try:
         values, report, rmse = get_values()
         row.update(run_detector(values, series.label, detector, series.train_size, series.window, seed),

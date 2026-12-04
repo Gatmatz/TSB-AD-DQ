@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
 
 from TSB_AD.quality.experiments.database.env import load_env
@@ -54,9 +55,28 @@ class ResultStore:
         self.conn = connect()
         # parallel processes would race on CREATE TABLE IF NOT EXISTS; the lock lets one create, the rest wait
         self._execute(["SELECT pg_advisory_xact_lock(4286)", Path(__file__).with_name("schema.sql").read_text()], {})
+        self._done = set()  # filled by `claim`, one (dataset, pollution) at a time
+
+    @contextmanager
+    def claim(self, dataset: str, pollution: str):
+        """Yields True while this connection holds the lock of (dataset, pollution), False if another worker (on any
+        machine using this database) holds it. On True, the stored runs of (dataset, pollution) are reloaded first,
+        so runs another machine stored since are skipped. A worker that dies releases its locks with its connection."""
         with self.conn.cursor() as cur:
-            cur.execute(f"SELECT {', '.join(_KEY)} FROM experiments")
-            self._done = {_key(dict(zip(_KEY, values))) for values in cur.fetchall()}
+            cur.execute("SELECT pg_try_advisory_lock(hashtext(%s), hashtext(%s))", (dataset, pollution))
+            claimed = cur.fetchone()[0]
+            if claimed:
+                cur.execute(f"SELECT {', '.join(_KEY)} FROM experiments WHERE dataset = %s AND pollution = %s",
+                            (dataset, pollution))
+                self._done.update(_key(dict(zip(_KEY, values))) for values in cur.fetchall())
+        self.conn.commit()  # ends the read; the lock belongs to the session and stays
+        try:
+            yield claimed
+        finally:
+            if claimed:
+                with self.conn.cursor() as cur:
+                    cur.execute("SELECT pg_advisory_unlock(hashtext(%s), hashtext(%s))", (dataset, pollution))
+                self.conn.commit()
 
     def is_done(self, row: dict) -> bool:
         return _key(row) in self._done
