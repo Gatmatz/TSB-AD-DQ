@@ -6,12 +6,13 @@ from pathlib import Path
 from TSB_AD.quality import POLLUTION_TYPES
 from TSB_AD.quality.enums import Applicability, CorruptionType
 from TSB_AD.quality.experiments.enums.compound import compound_settings
-from TSB_AD.quality.experiments.enums.ordering import ordering_pollutions
 
 
 # The types to run and their parameter grids; a type that is not here is not run. `applicability` (which points are
 # polluted) is swept like the other parameters; without it, a type uses its default (`APPLICABILITY` in enums.py).
-CORRUPTION_SETTINGS: dict[CorruptionType, dict[str, list]] = {
+# A list of parameter sets instead of a grid runs exactly those sets: the ordering errors sweep one parameter at a
+# time, and their full grid would be 60 settings instead of 18.
+CORRUPTION_SETTINGS: dict[CorruptionType, dict[str, list] | list[dict]] = {
     CorruptionType.NOISE_SNR: {"snr_db": [30, 20, 10, 0, -10], "applicability": [Applicability.GLOBAL]},
     CorruptionType.SPIKE: {"multiplier": [3, 5, 10], "fraction": [0.01, 0.05, 0.2],
                            "applicability": [Applicability.NORMAL_ONLY]},
@@ -23,11 +24,45 @@ CORRUPTION_SETTINGS: dict[CorruptionType, dict[str, list]] = {
     },
     CorruptionType.BURST_MISSING: {"fraction": [0.05, 0.1, 0.2], "num_bursts": [1, 5, 10], "mechanism": ["MCAR", "MNAR_high", "MNAR_extreme"]},
     CorruptionType.GILBERT_ELLIOTT: {"a": [0.01, 0.05, 0.1], "b": [0.1, 0.25, 0.5]},
-    # CorruptionType.POINT_SWAP: {"fraction": [0.01, 0.1, 0.4]},
-    # CorruptionType.SEGMENT_SWAP: {"fraction": [0.05, 0.1, 0.2], "num_swaps": [1, 5, 20]},
+    # point swaps: distance sweep P1-P2-P3, intensity sweep P2-P4-P5; max_lag None: anywhere in the series
+    CorruptionType.POINT_SWAP: [
+        {"fraction": 0.05, "max_lag": 4},  # P1
+        {"fraction": 0.05, "max_lag": 32},  # P2
+        {"fraction": 0.05, "max_lag": None},  # P3
+        {"fraction": 0.10, "max_lag": 32},  # P4
+        {"fraction": 0.20, "max_lag": 32},  # P5
+        # {"fraction": 0.05, "max_lag": 1},  # P6 (optional)
+    ],
+    # segment swaps: distance sweep S1-S2-S3, intensity sweep S1-S4-S5, length sweep S1-S7-S6. The lengths 10, 25 and 50
+    # span the detectors' windows (find_length_rank on the 340 evaluation series: median 81, quartiles 24 and 125).
+    # 100 is left out: an adjacent swap of two segments of 100 is the same event as a batch of 100 delayed by one (B1),
+    # so it would mostly repeat B1 (not exactly: segments are not aligned to batches, and at 5% it makes half as many).
+    CorruptionType.SEGMENT_SWAP: [
+        {"fraction": 0.05, "segment_length": 10, "max_segment_lag": 1},  # S1
+        {"fraction": 0.05, "segment_length": 10, "max_segment_lag": 4},  # S2
+        {"fraction": 0.05, "segment_length": 10, "max_segment_lag": None},  # S3
+        {"fraction": 0.10, "segment_length": 10, "max_segment_lag": 1},  # S4
+        {"fraction": 0.20, "segment_length": 10, "max_segment_lag": 1},  # S5
+        {"fraction": 0.05, "segment_length": 25, "max_segment_lag": 1},  # S7
+        {"fraction": 0.05, "segment_length": 50, "max_segment_lag": 1},  # S6
+    ],
+    # delays: D1 (single readings) compares the mechanism with P2. Delayed batches of 100 (IoTDB-Benchmark's batch
+    # size): distance sweep B1-B2-B3, intensity sweep B2-B7-B8. No min_batches: at segment_length 100 it would skip none
+    # of the 340 evaluation series (the shortest has 1,000 points, 10 batches)
+    CorruptionType.LATE_ARRIVAL: [
+        {"segment_length": 1, "max_delay": 32, "fraction": 0.05},  # D1
+        {"segment_length": 100, "max_delay": 1, "fraction": 0.05},  # B1
+        {"segment_length": 100, "max_delay": 4, "fraction": 0.05},  # B2
+        {"segment_length": 100, "max_delay": None, "fraction": 0.05},  # B3
+        {"segment_length": 100, "max_delay": 4, "fraction": 0.10},  # B7
+        {"segment_length": 100, "max_delay": 4, "fraction": 0.20},  # B8
+        # optional:
+        # {"segment_length": 1, "max_delay": 4, "fraction": 0.05},  # D2
+        # {"segment_length": 10, "max_delay": 1, "fraction": 0.05},  # B4
+        # {"segment_length": 100, "max_delay": 1, "fraction": 0.10},  # B5
+        # {"segment_length": 1000, "max_delay": 1, "fraction": 0.05, "min_batches": 10},  # B6: skips 131 of 340 series
+    ],
     # CorruptionType.PERMUTATION_SWAP: {"num_permutations": [2, 8, 24]},
-    # The swaps run from ORDERING_CONFIGS in enums/ordering.py (the three grids above are kept there as legacy).
-    # CorruptionType.LATE_ARRIVAL: {"fraction": [0.01, 0.05, 0.2], "batch_size": [1, 10, 50], "delay": [1, 5, 20]},
 }
 
 # The PyPOTS imputers that fill the missing points of point_missing, burst_missing and gilbert_elliott, each with its
@@ -47,8 +82,10 @@ def eva_dataset_list() -> list[str]:
         return [Path(line.strip()).stem for line in f.readlines()[1:] if line.strip()]
 
 
-def sweep(grid: dict[str, list]) -> list[dict]:
-    """All parameter combinations of a grid."""
+def sweep(grid: dict[str, list] | list[dict]) -> list[dict]:
+    """All parameter combinations of a grid; a list of parameter sets as it is."""
+    if isinstance(grid, list):
+        return [dict(params) for params in grid]
     return [dict(zip(grid, combo)) for combo in product(*grid.values())]
 
 
@@ -56,14 +93,14 @@ def settings() -> dict:
     """The dict `run_experiment.py` runs; edit it to run a subset.
 
     `datasets`: names of the series in `EVA_LIST`, read from MinIO (`data/PERF/<name>.csv`). `pollutions`: `{type: [parameters, ...]}` from
-    `CORRUPTION_SETTINGS` (only its types) and the enabled `ORDERING_CONFIGS` (`enums/ordering.py`). `compound`: the steps of the
-    enabled `COMPOUND_CONFIGS` (`enums/compound.py`); `[]` runs none. `seeds`: every run is repeated once per seed. `imputations`: `IMPUTATIONS`.
+    `CORRUPTION_SETTINGS` (only its types). `compound`: the steps of the
+    JSON files in `compound/` (`enums/compound.py`); `[]` runs none. `seeds`: every run is repeated once per seed. `imputations`: `IMPUTATIONS`.
     """
     return {
         "datasets": eva_dataset_list(),
         "detectors": list(DETECTORS),
-        "pollutions": {**{kind: sweep(CORRUPTION_SETTINGS[type_]) for kind, type_ in POLLUTION_TYPES.items()
-                          if type_ in CORRUPTION_SETTINGS}, **ordering_pollutions()},
+        "pollutions": {kind: sweep(CORRUPTION_SETTINGS[type_]) for kind, type_ in POLLUTION_TYPES.items()
+                       if type_ in CORRUPTION_SETTINGS},
         "compound": compound_settings(),
         "seeds": list(SEEDS),
         "imputations": list(IMPUTATIONS),

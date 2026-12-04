@@ -11,8 +11,6 @@ result back. `TSB_AD.quality.runtime` provisions everything on first use.
     mnar_missing      ReplaceValue(None) under FunctionCondition(random() < probabilities[id])
     duration_missing  DurationPolluterBatch(ReplaceValue(None), length) started by ProbabilityCondition(start_prob)
     missing_runs      ReplaceValue(None) on exactly `count` runs of `length` points, placed with the seed
-    delay             DelayTupleBatch(delay) on the late points: batches of `batch_size` points, `fraction` of the
-                      series, chosen with the seed; the output is read in the order Icewafl emits it
 
 Seeding: Icewafl draws from Python's global `random` inside the Flink workers, which cannot be seeded from outside,
 so the runner swaps in subclasses with their own `random.Random(seed)`. Reruns with the same seed match because the
@@ -31,7 +29,7 @@ import pandas as pd
 from TSB_AD.quality import runtime
 from TSB_AD.quality.enums import LABEL_COL, VALUE_COL
 
-KINDS = ("gaussian_noise", "replace_value", "spikes", "mnar_missing", "duration_missing", "missing_runs", "delay")
+KINDS = ("gaussian_noise", "replace_value", "spikes", "mnar_missing", "duration_missing", "missing_runs")
 _RUNNER = Path(__file__).with_name("_icewafl_runner.py")
 _ID = "myId"
 
@@ -48,8 +46,6 @@ def translate(corruption_type, params, df=None):
       seed and never touching each other.
     - Gilbert-Elliott: runs of `1 / b` points (rounded half up) started with probability `a`; fixed length instead
       of geometric.
-    - Late arrival: `round(n * fraction / batch_size)` batches of `batch_size` consecutive points, each point held
-      back by `delay` points (`DelayTupleBatch`).
     Stuck values, swaps, permutations and MNAR bursts have no Icewafl equivalent.
     """
     from TSB_AD.quality.enums import CorruptionType as C
@@ -85,9 +81,6 @@ def translate(corruption_type, params, df=None):
         length = max(1, int(n * params["fraction"]) // params["num_bursts"])
         return "missing_runs", {"count": params["num_bursts"], "length": length}
 
-    if corruption_type == C.LATE_ARRIVAL:
-        return "delay", {k: params[k] for k in ("fraction", "batch_size", "delay")}
-
     if corruption_type == C.GILBERT_ELLIOTT:
         return "duration_missing", {"length": max(1, int(1 / params["b"] + 0.5)), "start_prob": params["a"]}
 
@@ -95,8 +88,7 @@ def translate(corruption_type, params, df=None):
 
 
 def pollute(df, kind, params, seed):
-    """Returns `(polluted frame, report)`; the report is empty for Icewafl, except for `delay`: `late` (points that
-    arrive later than their place) and `max_delay` (the most places a point moved)."""
+    """Returns `(polluted frame, report)`; the report is empty for Icewafl."""
     if kind not in KINDS:
         raise ValueError(f"unknown Icewafl polluter {kind!r}; expected one of {KINDS}")
     python, java, home = runtime.env_python("icewafl"), runtime.java_home(), runtime.icewafl_home()
@@ -142,10 +134,6 @@ def pollute(df, kind, params, seed):
         )
 
     result = df.copy()
-    if kind == "delay":  # the order of arrival is the pollution: the i-th value to arrive takes place i
-        moved = np.arange(len(out)) - out[_ID].to_numpy()
-        result[VALUE_COL] = out[VALUE_COL].to_numpy()
-        return result, {"late": int((moved > 0).sum()), "max_delay": int(moved.max(initial=0))}
     # keep the original positions
     out = out.sort_values(_ID).set_index(_ID).reindex(range(len(df)))
     result[VALUE_COL] = out[VALUE_COL].to_numpy()

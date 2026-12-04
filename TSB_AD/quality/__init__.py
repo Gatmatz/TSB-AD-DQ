@@ -19,7 +19,6 @@ import pandas as pd
 from TSB_AD.quality.backends import BACKENDS
 from TSB_AD.quality.enums import (
     APPLICABILITY,
-    COUNT_PARAMS,
     LABEL_COL,
     MECHANISMS,
     PARAMS,
@@ -52,21 +51,8 @@ def _check_params(kind: str, params: dict) -> None:
     if unknown:
         raise ValueError(f"{kind}: unknown parameter(s) {unknown}; expected {list(required + optional)}")
 
-    if kind == "segment_swap":
-        if params.get("num_swaps") is None and params.get("segment_length") is None:
-            raise ValueError(f"{kind}: needs num_swaps or segment_length")
-        if params.get("max_segment_lag") is not None and params.get("segment_length") is None:
-            raise ValueError(f"{kind}: max_segment_lag needs segment_length")
-    if kind == "permutation_swap":
-        if params.get("segment_length") is None:
-            for name in ("max_delay", "fraction", "min_batches"):
-                if params.get(name) is not None:
-                    raise ValueError(f"{kind}: {name} requires segment_length")
-            if params.get("num_permutations") is None:
-                raise ValueError(f"{kind}: needs num_permutations or segment_length")
-        elif params.get("fraction") is None:
-            raise ValueError(f"{kind}: segment_length requires fraction (the share of batches that are delayed)")
-        elif not 0 < float(params["fraction"]) <= 1:
+    if kind == "late_arrival":
+        if not 0 < float(params["fraction"]) <= 1:
             raise ValueError(f"{kind}: fraction must be in (0, 1], got {params['fraction']!r}")
 
     def number(name):
@@ -84,10 +70,6 @@ def _check_params(kind: str, params: dict) -> None:
                 value = number(name)
                 if not value.is_integer() or value < 1:
                     raise ValueError(f"{kind}: {name} must be None or an integer >= 1, got {params[name]!r}")
-        elif name in COUNT_PARAMS:
-            value = number(name)
-            if not value.is_integer() or value < 1:
-                raise ValueError(f"{kind}: {name} must be an integer >= 1, got {params[name]!r}")
         elif name == "fraction":
             if not 0 <= number(name) <= 1:
                 raise ValueError(f"{kind}: fraction must be between 0 and 1, got {params[name]!r}")
@@ -95,7 +77,7 @@ def _check_params(kind: str, params: dict) -> None:
             if not 0 < number(name) <= 1:
                 raise ValueError(f"{kind}: {name} must be in (0, 1], got {params[name]!r}")
         else:
-            number(name)  # snr_db, multiplier
+            number(name)  # snr_db, multiplier and the counts (num_bursts, segment_length, ...)
 
 
 def list_pollutions() -> list[str]:
@@ -125,7 +107,7 @@ def implementations() -> dict[str, dict[str, str]]:
         "point_swap": {"jenga": f"SwappedPoints ({sub})"},
         "segment_swap": {"jenga": f"SwappedPoints ({sub})"},
         "permutation_swap": {"jenga": f"PermutedSegments ({sub})"},
-        "late_arrival": {"icewafl": "DelayTupleBatch(delay) + FunctionCondition (the late batches, chosen with the seed)"},
+        "late_arrival": {"jenga": f"DelayedBatches ({sub})"},
     }
 
 

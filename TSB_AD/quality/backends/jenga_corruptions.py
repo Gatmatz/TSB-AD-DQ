@@ -118,21 +118,18 @@ class StuckValues(TabularCorruption):
 class SwappedPoints(TabularCorruption):
     """Swaps pairs of points (point mode) or of equal-length segments (segment mode) of the series.
 
-    Point mode (`num_swaps` and `segment_length` None): `max(1, int(fraction * n / 2))` pairs of points.
+    Point mode (`segment_length` None): `max(1, int(fraction * n / 2))` pairs of points.
     `max_lag=d` (samples) pairs every point with a free point at most `d` positions away, visiting the
     positions in random order (`np.random.permutation`) and drawing each partner uniformly among the unused
     positions of `[i - d, i + d]`; a position without a free partner is skipped, so fewer swaps may be made.
     Every point moves at most once, so no value moves more than `d`. `max_lag=None` pairs points anywhere.
 
-    Segment mode, `num_swaps` set (and `segment_length` None): `num_swaps` pairs of segments of
-    `max(1, int(fraction * n / (2 * num_swaps)))` points, partners anywhere; one attempt per swap.
-
-    Segment mode, `segment_length=L`: `max(1, int(fraction * n / (2 * L)))` pairs of segments of `L` points
-    (`num_swaps` is ignored). Each attempt draws a free segment start `i`, then a free partner start `j` with
+    Segment mode, `segment_length=L`: `max(1, int(fraction * n / (2 * L)))` pairs of segments of `L` points.
+    Each attempt draws a free segment start `i`, then a free partner start `j` with
     `L <= |j - i|`, and `|j - i| <= max_segment_lag * L` when `max_segment_lag` is set (1: adjacent segments);
     attempts stop at the requested swaps or after `20 * swaps` attempts, so fewer swaps may be made.
 
-    In both segment modes segments move as intact blocks and never overlap each other or an earlier swap.
+    Segments move as intact blocks and never overlap each other or an earlier swap.
     With `applicability` other than global, distances count the applicable points only (`pollute` swaps
     within them).
 
@@ -143,17 +140,16 @@ class SwappedPoints(TabularCorruption):
     common disorder statistics of `disorder` (fraction_moved, mean/max_displacement_samples, inversions,
     normalized_inversions)."""
 
-    def __init__(self, column, fraction, num_swaps=None, max_lag=None, segment_length=None, max_segment_lag=None):
+    def __init__(self, column, fraction, max_lag=None, segment_length=None, max_segment_lag=None):
         super().__init__(column, fraction)
         for name, value in (("max_lag", max_lag), ("segment_length", segment_length),
                             ("max_segment_lag", max_segment_lag)):
             if value is not None and (int(value) != value or value < 1):
                 raise ValueError(f"{name} must be an integer >= 1 or None, got {value!r}")
-        if max_lag is not None and (num_swaps is not None or segment_length is not None):
-            raise ValueError("max_lag applies to point swaps only (num_swaps and segment_length None)")
+        if max_lag is not None and segment_length is not None:
+            raise ValueError("max_lag applies to point swaps only (segment_length None)")
         if max_segment_lag is not None and segment_length is None:
             raise ValueError("max_segment_lag needs segment_length")
-        self.num_swaps = num_swaps
         self.max_lag = None if max_lag is None else int(max_lag)
         self.segment_length = None if segment_length is None else int(segment_length)
         self.max_segment_lag = None if max_segment_lag is None else int(max_segment_lag)
@@ -168,15 +164,12 @@ class SwappedPoints(TabularCorruption):
             swaps = max(1, int(self.fraction * n / (2 * length)))
             made, distances = self._swap_segments_within_lag(values, perm, length, swaps)
         else:
-            if self.num_swaps is None:
-                length, swaps = 1, max(1, int(self.fraction * n / 2))
-            else:
-                length, swaps = max(1, int(self.fraction * n / (2 * self.num_swaps))), self.num_swaps
-            made, distances = self._swap(values, perm, length, swaps)
+            length, swaps = 1, max(1, int(self.fraction * n / 2))
+            made, distances = self._swap(values, perm, swaps)
 
         mean = float(np.mean(distances)) if distances else None
         longest = int(max(distances)) if distances else None
-        if self.num_swaps is None and self.segment_length is None:  # point mode
+        if self.segment_length is None:  # point mode
             self.report = {"swaps": int(made), "requested_swaps": int(swaps), "max_lag": self.max_lag,
                            "mean_distance": mean, "max_distance": longest, "segment_length": int(length)}
         else:
@@ -215,12 +208,11 @@ class SwappedPoints(TabularCorruption):
             made += 1
         return made, distances
 
-    def _swap(self, values, perm, length, swaps):
-        """Point mode and segment mode with `num_swaps`, in place on `values` and `perm`; returns (swaps made,
-        |i - j| per swap)."""
+    def _swap(self, values, perm, swaps):
+        """Point mode, in place on `values` and `perm`; returns (swaps made, |i - j| per swap)."""
         n = len(values)
         distances = []
-        if length == 1 and self.max_lag is not None:
+        if self.max_lag is not None:
             used = np.zeros(n, dtype=bool)
             made = 0
             for i in np.random.permutation(n):
@@ -239,7 +231,7 @@ class SwappedPoints(TabularCorruption):
                 used[i] = used[j] = True
                 distances.append(abs(int(i) - int(j)))
                 made += 1
-        elif length == 1:
+        else:
             # random pairing of distinct points: a uniform random matching, without a loop over the series
             chosen = np.random.choice(n, size=2 * min(swaps, n // 2), replace=False)
             first, second = chosen[0::2], chosen[1::2]
@@ -247,89 +239,26 @@ class SwappedPoints(TabularCorruption):
             perm[first], perm[second] = perm[second].copy(), perm[first].copy()
             made = len(first)
             distances = np.abs(first - second).tolist()
-        else:
-            used = np.zeros(n, dtype=bool)
-            made = 0
-            for _ in range(swaps):
-                # a start is free when its whole segment [s, s + length) is unused
-                taken = np.concatenate([[0], np.cumsum(used)])
-                starts = np.flatnonzero(taken[length:] - taken[:-length] == 0)
-                if len(starts) < 2:
-                    break
-                i = np.random.choice(starts)
-                others = starts[np.abs(starts - i) >= length]
-                if len(others) == 0:
-                    continue
-                j = np.random.choice(others)
-                values[i : i + length], values[j : j + length] = (
-                    values[j : j + length].copy(),
-                    values[i : i + length].copy(),
-                )
-                perm[i : i + length], perm[j : j + length] = perm[j : j + length].copy(), perm[i : i + length].copy()
-                used[i : i + length] = used[j : j + length] = True
-                distances.append(abs(int(i) - int(j)))
-                made += 1
         return made, distances
 
 
 class PermutedSegments(TabularCorruption):
-    """Reorders segments of the series; only the values of `column` move (timestamps and labels stay).
+    """Cuts the series into `num_permutations` near-equal segments and reorders them with a derangement (no segment
+    keeps its place); only the values of `column` move (timestamps and labels stay).
 
-    Permutation mode (`num_permutations`, no `segment_length`): cuts the series into `num_permutations` near-equal
-    segments and reorders them with a derangement (no segment keeps its place).
+    `report`: `segments` (segments reordered, 0 if skipped), `mean_displacement` / `max_displacement` (|new position -
+    old position|, in segments), `skipped` (None, or the reason), and the common disorder statistics of `disorder`,
+    in samples (those of an unchanged series when skipped)."""
 
-    Delayed-batch mode (`segment_length=L`, needs `fraction`): cuts the series into `n_b = n // L` batches of `L`
-    points; the last `n % L` points stay in place. Exactly `min(n_b - 1, max(1, round(fraction * n_b)))` batches
-    (half up) are delayed, drawn without replacement among all batches but the last (a delayed last batch would
-    arrive last anyway). A delayed batch `i` is delayed by `k` batches, `k` uniform in {1, ..., min(max_delay,
-    n_b - 1 - i)} (`max_delay=None`: no limit), so no delay runs past the end of the series. Batches are reordered by
-    the arrival key `index + k + 0.5` (`index` when not delayed) with a stable sort, so a delayed batch is overtaken by
-    the next `k` batches (unless some of them are delayed too); no batch moves more than `max_delay` positions, every
-    batch keeps its internal order, and at least one batch always moves (the batch after the last delayed one is not
-    delayed and overtakes it). With fewer than 2 batches, or fewer than `min_batches`, the series is left unchanged
-    and `report["skipped"]` says why.
-
-    Point-level delays (`segment_length=1`): every batch is one reading, so exactly `round(fraction * n)` readings
-    (half up) are delayed by 1..`max_delay` positions and the readings are ordered by arrival.
-
-    `report`: `segments` (permutation mode: segments reordered, 0 if none), `num_batches`, `segment_length`,
-    `max_delay`, `mean_delay` (mean `k` of the delayed batches, in batches; None in permutation mode or when
-    skipped), `delayed_batches` and `effective_fraction` (`delayed_batches / num_batches`; None in permutation
-    mode, 0 when skipped), `mean_displacement` / `max_displacement`
-    (|new position - old position|, in segments or batches), `skipped` (None, or the reason), and the common
-    disorder statistics of `disorder`, in samples (fraction_moved, mean/max_displacement_samples, inversions,
-    normalized_inversions; those of an unchanged series when skipped)."""
-
-    def __init__(self, column, num_permutations=None, segment_length=None, max_delay=None, fraction=None,
-                 min_batches=None):
-        for name, value in (("num_permutations", num_permutations), ("segment_length", segment_length),
-                            ("max_delay", max_delay), ("min_batches", min_batches)):
-            if value is not None and (int(value) != value or value < 1):
-                raise ValueError(f"{name} must be an integer >= 1 or None, got {value!r}")
-        if segment_length is None:
-            for name, value in (("max_delay", max_delay), ("fraction", fraction), ("min_batches", min_batches)):
-                if value is not None:
-                    raise ValueError(f"{name} requires segment_length")
-            if num_permutations is None:
-                raise ValueError("PermutedSegments needs num_permutations or segment_length")
-        elif fraction is None:
-            raise ValueError("segment_length requires fraction (the share of batches that are delayed)")
-        elif not 0 < fraction <= 1:
-            raise ValueError(f"fraction must be in (0, 1], got {fraction!r}")
-        super().__init__(column, fraction=1.0 if fraction is None else fraction)
+    def __init__(self, column, num_permutations):
+        super().__init__(column, fraction=1.0)
         self.num_permutations = num_permutations
-        self.segment_length = None if segment_length is None else int(segment_length)
-        self.max_delay = None if max_delay is None else int(max_delay)
-        self.min_batches = None if min_batches is None else int(min_batches)
 
     def transform(self, data):
         df = data.copy(deep=True)
-        if self.segment_length is not None:
-            return self._delay_batches(df)
         n, k = len(df), self.num_permutations
-        self.report = {"segments": 0, "num_batches": int(k), "segment_length": None, "max_delay": None,
-                       "mean_delay": None, "delayed_batches": None, "effective_fraction": None, "mean_displacement": None,
-                       "max_displacement": None, "skipped": None, **disorder(np.arange(n))}
+        self.report = {"segments": 0, "mean_displacement": None, "max_displacement": None, "skipped": None,
+                       **disorder(np.arange(n))}
         if k < 2 or n < 2 * k:
             self.report["skipped"] = f"needs at least 2 segments of 2 points (n={n}, num_permutations={k})"
             return df
@@ -345,10 +274,46 @@ class PermutedSegments(TabularCorruption):
                            max_displacement=int(displacement.max()), **disorder(order))
         return df
 
-    def _delay_batches(self, df):
+
+class DelayedBatches(TabularCorruption):
+    """Delays batches of the series; only the values of `column` move (timestamps and labels stay).
+
+    Cuts the series into `n_b = n // L` batches of `L`
+    points; the last `n % L` points stay in place. Exactly `min(n_b - 1, max(1, round(fraction * n_b)))` batches
+    (half up) are delayed, drawn without replacement among all batches but the last (a delayed last batch would
+    arrive last anyway). A delayed batch `i` is delayed by `k` batches, `k` uniform in {1, ..., min(max_delay,
+    n_b - 1 - i)} (`max_delay=None`: no limit), so no delay runs past the end of the series. Batches are reordered by
+    the arrival key `index + k + 0.5` (`index` when not delayed) with a stable sort, so a delayed batch is overtaken by
+    the next `k` batches (unless some of them are delayed too); no batch moves more than `max_delay` positions, every
+    batch keeps its internal order, and at least one batch always moves (the batch after the last delayed one is not
+    delayed and overtakes it). With fewer than 2 batches, or fewer than `min_batches`, the series is left unchanged
+    and `report["skipped"]` says why.
+
+    Point-level delays (`segment_length=1`): every batch is one reading, so exactly `round(fraction * n)` readings
+    (half up) are delayed by 1..`max_delay` positions and the readings are ordered by arrival.
+
+    `report`: `num_batches`, `segment_length`, `max_delay`, `mean_delay` (mean `k` of the delayed batches, in
+    batches; None when skipped), `delayed_batches` and `effective_fraction` (`delayed_batches / num_batches`; 0 when
+    skipped), `mean_displacement` / `max_displacement` (|new position - old position|, in batches), `skipped` (None, or the reason), and the common
+    disorder statistics of `disorder`, in samples (fraction_moved, mean/max_displacement_samples, inversions,
+    normalized_inversions; those of an unchanged series when skipped)."""
+
+    def __init__(self, column, segment_length, fraction, max_delay=None, min_batches=None):
+        for name, value in (("segment_length", segment_length), ("max_delay", max_delay), ("min_batches", min_batches)):
+            if value is not None and (int(value) != value or value < 1):
+                raise ValueError(f"{name} must be an integer >= 1 or None, got {value!r}")
+        if not 0 < fraction <= 1:
+            raise ValueError(f"fraction must be in (0, 1], got {fraction!r}")
+        super().__init__(column, fraction=fraction)
+        self.segment_length = int(segment_length)
+        self.max_delay = None if max_delay is None else int(max_delay)
+        self.min_batches = None if min_batches is None else int(min_batches)
+
+    def transform(self, data):
+        df = data.copy(deep=True)
         n, length = len(df), self.segment_length
         n_b = n // length
-        self.report = {"segments": 0, "num_batches": int(n_b), "segment_length": length, "max_delay": self.max_delay,
+        self.report = {"num_batches": int(n_b), "segment_length": length, "max_delay": self.max_delay,
                        "mean_delay": None, "delayed_batches": 0, "effective_fraction": 0.0 if n_b else None, "mean_displacement": None,
                        "max_displacement": None, "skipped": None, **disorder(np.arange(n))}
         if n_b < 2:

@@ -16,12 +16,12 @@ other keys depend on the type:
     point_swap       swaps, max_lag; `actual` also has requested_swaps, mean_distance and max_distance (|i - j|)
     segment_swap     swaps, segment_length, max_segment_lag; `actual` also has requested_swaps, mean_distance,
                      max_distance (|j - i| of the segment starts) and mean_distance_segments
-    permutation_swap segments (num_permutations) or num_batches, segment_length, max_delay, delayed_batches,
-                     effective_fraction (segment_length); `actual` also has mean_delay, mean/max_displacement (in segments or
-                     batches) and skipped (the reason when the series was left unchanged)
-    late_arrival     late, batches / delay
+    permutation_swap segments; `actual` also has mean/max_displacement (in segments) and skipped (the reason when
+                     the series was left unchanged)
+    late_arrival     num_batches, segment_length, max_delay, delayed_batches, effective_fraction; `actual` also has
+                     mean_delay, mean/max_displacement (in batches) and skipped
 
-The ordering errors (point_swap, segment_swap, permutation_swap) also have in `actual` the common disorder
+The ordering errors (point_swap, segment_swap, permutation_swap, late_arrival) also have in `actual` the common disorder
 statistics of `ORDERING_FIELDS` (see `jenga_corruptions.disorder`): fraction_moved, mean/max_displacement_samples
 (over the moved positions), inversions and normalized_inversions = 2 * inversions / (n * (n - 1)).
 
@@ -36,7 +36,7 @@ import numpy as np
 
 ORDERING_FIELDS = ("fraction_moved", "mean_displacement_samples", "max_displacement_samples", "inversions",
                    "normalized_inversions")
-ORDERING_KINDS = ("point_swap", "segment_swap", "permutation_swap")
+ORDERING_KINDS = ("point_swap", "segment_swap", "permutation_swap", "late_arrival")
 
 
 def _runs(mask) -> list[int]:
@@ -117,12 +117,8 @@ def describe(kind: str, params: dict, original, polluted, extra: dict | None = N
                   "max_distance": extra.get("max_distance")}
 
     elif kind == "segment_swap":
-        if params.get("segment_length") is not None:
-            length = int(params["segment_length"])
-            swaps = max(1, int(params["fraction"] * n / (2 * length)))
-        else:
-            length = max(1, int(params["fraction"] * n / (2 * params["num_swaps"])))
-            swaps = params["num_swaps"]
+        length = int(params["segment_length"])
+        swaps = max(1, int(params["fraction"] * n / (2 * length)))
         max_segment_lag = params.get("max_segment_lag")
         desired = {"affected": 2 * swaps * length, "swaps": swaps, "segment_length": length,
                    "max_segment_lag": max_segment_lag}
@@ -132,27 +128,23 @@ def describe(kind: str, params: dict, original, polluted, extra: dict | None = N
                   "max_distance": extra.get("max_distance"),
                   "mean_distance_segments": extra.get("mean_distance_segments")}
 
-    elif kind == "late_arrival":
-        batches = round(n * params["fraction"] / params["batch_size"])
-        desired = {"late": batches * params["batch_size"], "batches": batches, "delay": params["delay"]}
-        actual = {"affected": n_changed, "late": extra.get("late"), "delay": extra.get("max_delay")}
-
     elif kind == "permutation_swap":
         moved = {k: extra.get(k) for k in ("mean_displacement", "max_displacement", "skipped")}
-        if params.get("segment_length") is None:
-            desired = {"affected": n, "segments": params["num_permutations"]}
-            actual = {"affected": n_changed, "segments": extra.get("segments", params["num_permutations"]), **moved}
-        else:
-            length = int(params["segment_length"])
-            n_b = n // length
-            runs = n_b >= max(2, params.get("min_batches") or 2)
-            delayed = min(n_b - 1, max(1, int(params["fraction"] * n_b + 0.5))) if runs else 0
-            desired = {"num_batches": n_b, "segment_length": length, "max_delay": params.get("max_delay"),
-                       "delayed_batches": delayed, "effective_fraction": delayed / n_b if n_b else None}
-            actual = {"affected": n_changed, "num_batches": extra.get("num_batches", n_b),
-                      "segment_length": extra.get("segment_length", length), "max_delay": params.get("max_delay"),
-                      "delayed_batches": extra.get("delayed_batches"), "mean_delay": extra.get("mean_delay"),
-                      "effective_fraction": extra.get("effective_fraction"), **moved}
+        desired = {"affected": n, "segments": params["num_permutations"]}
+        actual = {"affected": n_changed, "segments": extra.get("segments", params["num_permutations"]), **moved}
+
+    elif kind == "late_arrival":
+        moved = {k: extra.get(k) for k in ("mean_displacement", "max_displacement", "skipped")}
+        length = int(params["segment_length"])
+        n_b = n // length
+        runs = n_b >= max(2, params.get("min_batches") or 2)
+        delayed = min(n_b - 1, max(1, int(params["fraction"] * n_b + 0.5))) if runs else 0
+        desired = {"num_batches": n_b, "segment_length": length, "max_delay": params.get("max_delay"),
+                   "delayed_batches": delayed, "effective_fraction": delayed / n_b if n_b else None}
+        actual = {"affected": n_changed, "num_batches": extra.get("num_batches", n_b),
+                  "segment_length": extra.get("segment_length", length), "max_delay": params.get("max_delay"),
+                  "delayed_batches": extra.get("delayed_batches"), "mean_delay": extra.get("mean_delay"),
+                  "effective_fraction": extra.get("effective_fraction"), **moved}
 
     if kind in ORDERING_KINDS:
         actual.update({k: extra.get(k) for k in ORDERING_FIELDS})

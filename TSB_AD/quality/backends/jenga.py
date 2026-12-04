@@ -14,15 +14,15 @@ import pandas as pd
 from TSB_AD.quality import runtime
 from TSB_AD.quality.enums import LABEL_COL, VALUE_COL
 
-KINDS = ("burst_missing", "stuck", "swap", "permutation")  # classes in `jenga_corruptions`
+KINDS = ("burst_missing", "stuck", "swap", "permutation", "late_batches")  # classes in `jenga_corruptions`
 
 
 def translate(corruption_type, params):
     """Translates a `CorruptionType` and its params to a JENGA `(kind, params)`.
 
-    Only the errors Icewafl cannot express are mapped: MNAR bursts, stuck values, swaps and permutations. JENGA has
-    no temporal errors, so each is a JENGA-style subclass in `jenga_corruptions`; its own `MissingValues`,
-    `GaussianNoise` and `Scaling` are not used.
+    Only the errors Icewafl cannot express are mapped: MNAR bursts, stuck values, swaps, permutations and late
+    arrivals. JENGA has no temporal errors, so each is a JENGA-style subclass in `jenga_corruptions`; its own
+    `MissingValues`, `GaussianNoise` and `Scaling` are not used.
     """
     from TSB_AD.quality.enums import CorruptionType as C
 
@@ -32,6 +32,7 @@ def translate(corruption_type, params):
         C.POINT_SWAP: "swap",
         C.SEGMENT_SWAP: "swap",
         C.PERMUTATION_SWAP: "permutation",
+        C.LATE_ARRIVAL: "late_batches",
     }
     if corruption_type in simple:
         return simple[corruption_type], dict(params)
