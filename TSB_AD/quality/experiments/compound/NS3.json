@@ -1,0 +1,20 @@
+{
+  "id": "NS3",
+  "steps": [
+    {
+      "kind": "white_noise",
+      "params": {
+        "snr_db": 10,
+        "applicability": "global"
+      }
+    },
+    {
+      "kind": "stuck",
+      "params": {
+        "fraction": 0.05,
+        "stuck_blocks": 5,
+        "applicability": "global"
+      }
+    }
+  ]
+}
