@@ -1,0 +1,20 @@
+{
+  "id": "OM3",
+  "steps": [
+    {
+      "kind": "late_arrival",
+      "params": {
+        "segment_length": 100,
+        "max_delay": 4,
+        "fraction": 0.2
+      }
+    },
+    {
+      "kind": "gilbert_elliott",
+      "params": {
+        "a": 0.01,
+        "b": 0.5
+      }
+    }
+  ]
+}

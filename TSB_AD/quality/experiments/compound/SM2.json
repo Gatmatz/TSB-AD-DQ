@@ -1,0 +1,20 @@
+{
+  "id": "SM2",
+  "steps": [
+    {
+      "kind": "spikes",
+      "params": {
+        "multiplier": 5,
+        "fraction": 0.01,
+        "applicability": "normal_only"
+      }
+    },
+    {
+      "kind": "point_missing",
+      "params": {
+        "fraction": 0.2,
+        "mechanism": "MCAR"
+      }
+    }
+  ]
+}
