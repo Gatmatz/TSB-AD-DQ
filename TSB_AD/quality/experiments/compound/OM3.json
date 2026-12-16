@@ -12,8 +12,8 @@
     {
       "kind": "gilbert_elliott",
       "params": {
-        "a": 0.01,
-        "b": 0.5
+        "a": 0.05,
+        "b": 0.25
       }
     }
   ]
