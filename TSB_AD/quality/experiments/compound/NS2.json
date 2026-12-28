@@ -1,0 +1,20 @@
+{
+  "id": "NS2",
+  "steps": [
+    {
+      "kind": "white_noise",
+      "params": {
+        "snr_db": 20,
+        "applicability": "global"
+      }
+    },
+    {
+      "kind": "stuck",
+      "params": {
+        "fraction": 0.2,
+        "stuck_blocks": 5,
+        "applicability": "global"
+      }
+    }
+  ]
+}
