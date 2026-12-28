@@ -93,7 +93,8 @@ def main(config=None, workers=1):
     runtime.setup()  # built once here, so the workers do not race to build it on first use
     ResultStore().close()  # tables created once here
     if workers > 1:  # one thread per process: N multi-threaded processes would oversubscribe the cores
-        for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS",
+                         "NUMBA_NUM_THREADS"):  # numba (stumpy, MatrixProfile) ignores OMP_NUM_THREADS
             os.environ.setdefault(variable, "1")
     names = random.sample(config["datasets"], len(config["datasets"]))  # each machine in its own order
     with ProcessPoolExecutor(workers, mp_context=get_context("spawn"), initializer=_init_worker) as pool:
