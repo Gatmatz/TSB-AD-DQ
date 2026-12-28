@@ -12,6 +12,7 @@ TSB_AD/main_M.py
 benchmark_exp/thresh/
 dist/polluted/
 TSB_AD/quality/experiments/data/
+TSB_AD/quality/experiments/backups/
 
 # experiment services: real credentials
 TSB_AD/quality/experiments/database/.env
